@@ -1,12 +1,31 @@
-# Video Downloader All-Format
+# Downloader All-Format — Video, Audio, Foto
 
-Website pengunduh video **untuk pemakaian pribadi**, terkunci password.
-Tempel link, ambil info (judul, thumbnail, durasi, daftar format), pilih
-kualitas termasuk yang tertinggi atau audio saja MP3, lalu download dengan
-progress bar. Backend memakai [yt-dlp](https://github.com/yt-dlp/yt-dlp) +
-ffmpeg, jadi mendukung semua situs yang didukung yt-dlp: YouTube, TikTok,
-Instagram, Facebook, X, dan ratusan situs lain, sampai kualitas tertinggi
-yang tersedia di sumbernya. Video ber-DRM (mis. Netflix) tidak bisa diunduh.
+Website pengunduh **video, audio, dan foto semua format** untuk pemakaian
+pribadi, terkunci password. Tempel link, ambil info (judul, thumbnail,
+durasi, daftar format), pilih formatnya, lalu download dengan progress bar.
+Backend memakai [yt-dlp](https://github.com/yt-dlp/yt-dlp) + ffmpeg, jadi
+mendukung semua situs yang didukung yt-dlp: YouTube, TikTok, Instagram,
+Facebook, X, dan ratusan situs lain, sampai kualitas tertinggi yang tersedia
+di sumbernya. Video ber-DRM (mis. Netflix) tidak bisa diunduh.
+
+## Semua format
+
+Daftar format dikelompokkan **Video / Audio / Foto**, lengkap dengan
+ekstensi, resolusi, dan ukuran perkiraan, persis seperti yang disediakan
+sumbernya:
+
+- **Video:** MP4, WebM, MKV, MOV, AVI, FLV, 3GP, TS, M4V, dan format lain
+  yang disediakan sumber. Format video tanpa audio digabung otomatis dengan
+  audio terbaik memakai ffmpeg (kontainer MKV agar codec asli tidak diubah).
+- **Audio:** MP3, M4A, Opus, OGG, WAV, FLAC, AAC, dan format lain dari sumber.
+- **Foto:** JPG, JPEG, PNG, WebP, GIF, BMP, AVIF, HEIC, dan format lain dari
+  sumber, termasuk thumbnail resolusi tertinggi dan foto postingan/carousel
+  (mis. Instagram, TikTok, Facebook, X) bila sumber menyediakannya.
+
+Pilihan cepat: video kualitas tertinggi, MP4, WebM, MKV, audio MP3, dan
+foto/thumbnail terbesar. Selain format asli, hasil download bisa dikonversi
+memakai ffmpeg ke format umum lain: video MP4/MKV/WebM/MOV/AVI, audio
+MP3/M4A/Opus/OGG/WAV/FLAC/AAC, foto JPG/PNG/WebP/GIF/BMP/AVIF.
 
 File hasil download dihapus otomatis setelah 6 jam (bisa diubah).
 

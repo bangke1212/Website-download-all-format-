@@ -44,12 +44,42 @@ $('infoBtn').onclick = async () => {
     else $('thumb').hidden = true;
     const sel = $('format');
     sel.innerHTML = '';
-    sel.add(new Option('⭐ Kualitas tertinggi (video + audio, MP4)', JSON.stringify({ mode: 'best' })));
-    sel.add(new Option('🎵 Audio saja (MP3)', JSON.stringify({ mode: 'audio' })));
-    for (const f of info.formats) {
-      const label = `${f.height ? f.height + 'p' : 'audio'} • ${f.ext} • ${f.kind}` +
-        `${f.fps ? ' • ' + f.fps + 'fps' : ''}${fmtSize(f.filesize)}${f.note ? ' • ' + f.note : ''}`;
-      sel.add(new Option(label, JSON.stringify({ mode: 'format', formatId: f.formatId, kind: f.kind })));
+    const quick = document.createElement('optgroup');
+    quick.label = '⚡ Pilihan cepat';
+    quick.append(
+      new Option('⭐ Video kualitas tertinggi (MKV, codec asli)', JSON.stringify({ mode: 'best' })),
+      new Option('🎬 Video MP4 kualitas tertinggi', JSON.stringify({ mode: 'mp4' })),
+      new Option('🎬 Video WebM kualitas tertinggi', JSON.stringify({ mode: 'webm' })),
+      new Option('🎬 Video MKV kualitas tertinggi', JSON.stringify({ mode: 'mkv' })),
+      new Option('🎵 Audio saja (MP3)', JSON.stringify({ mode: 'audio' })),
+      new Option('🖼️ Foto / thumbnail terbesar', JSON.stringify({ mode: 'photo' })),
+    );
+    sel.append(quick);
+    const groups = { video: '🎬 Video — semua format', audio: '🎵 Audio — semua format', photo: '🖼️ Foto — semua format' };
+    for (const [group, label] of Object.entries(groups)) {
+      const items = (info.formats || []).filter((f) => f.group === group);
+      if (group === 'photo') {
+        for (const p of info.photos || []) {
+          items.push({
+            formatId: '', ext: p.ext, width: p.width, height: p.height,
+            filesize: p.filesize, note: 'thumbnail/foto', kind: 'photo', group: 'photo',
+          });
+        }
+      }
+      if (!items.length) continue;
+      const og = document.createElement('optgroup');
+      og.label = label;
+      for (const f of items) {
+        const res = f.width && f.height ? `${f.width}×${f.height}` : (f.height ? `${f.height}p` : '');
+        const text = [res, f.ext.toUpperCase(), f.kind,
+          f.fps ? `${f.fps}fps` : '', fmtSize(f.filesize).replace(' • ', ''), f.note]
+          .filter(Boolean).join(' • ');
+        const value = f.formatId
+          ? JSON.stringify({ mode: 'format', formatId: f.formatId, kind: f.kind })
+          : JSON.stringify({ mode: 'photo' });
+        og.append(new Option(text, value));
+      }
+      sel.append(og);
     }
     $('infoBox').hidden = false;
   } catch (e) { $('error').textContent = e.message; }
@@ -63,6 +93,7 @@ $('downloadBtn').onclick = async () => {
   $('downloadBtn').disabled = true;
   try {
     const choice = JSON.parse($('format').value);
+    if ($('convert').value) choice.convertTo = $('convert').value;
     const { jobId } = await api('/api/download', {
       method: 'POST', body: JSON.stringify({ url: currentUrl, ...choice }),
     });

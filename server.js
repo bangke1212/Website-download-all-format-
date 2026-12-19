@@ -139,6 +139,73 @@ function runYtdlp(args, { timeoutMs = 120000, onLine } = {}) {
   });
 }
 const BASE_ARGS = ['--no-playlist', '--no-warnings', '--no-progress', '--restrict-filenames'];
+const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'svg']);
+const AUDIO_EXTS = new Set(['mp3', 'm4a', 'opus', 'ogg', 'oga', 'wav', 'flac', 'aac', 'wma', 'aiff', 'alac']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mkv', 'mov', 'avi', 'flv', '3gp', 'ts', 'm4v', 'wmv', 'mpg', 'mpeg', 'ogv']);
+const CONVERT_VIDEO = new Set(['mp4', 'mkv', 'webm', 'mov', 'avi']);
+const CONVERT_AUDIO = new Set(['mp3', 'm4a', 'opus', 'ogg', 'wav', 'flac', 'aac']);
+const CONVERT_IMAGE = new Set(['jpg', 'png', 'webp', 'gif', 'bmp', 'avif']);
+function extOfUrl(u) {
+  try { return (new URL(u).pathname.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  catch { return ''; }
+}
+function classifyFormat(f) {
+  const ext = String(f.ext || '').toLowerCase();
+  if (IMAGE_EXTS.has(ext) || (f.vcodec === 'none' && f.acodec === 'none')) return 'photo';
+  if (f.vcodec === 'none' || (AUDIO_EXTS.has(ext) && !f.height)) return 'audio';
+  return 'video';
+}
+function runFfmpeg(args, timeoutMs = 60 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, args, { shell: false, windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Konversi timeout.')); }, timeoutMs);
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(`ffmpeg tidak bisa dijalankan: ${e.message}`)); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error((stderr || `ffmpeg keluar dengan kode ${code}`).trim().slice(-600)));
+    });
+  });
+}
+async function convertFile(file, targetExt) {
+  const dir = path.dirname(file);
+  const base = path.basename(file, path.extname(file));
+  const out = path.join(dir, `${base}.${targetExt}`);
+  if (path.resolve(out) === path.resolve(file)) return file;
+  const args = ['-y', '-i', file];
+  if (CONVERT_IMAGE.has(targetExt)) {
+    if (targetExt === 'jpg') args.push('-q:v', '2');
+  } else if (CONVERT_AUDIO.has(targetExt)) {
+    args.push('-vn');
+    if (targetExt === 'mp3') args.push('-codec:a', 'libmp3lame', '-q:a', '0');
+    else if (targetExt === 'm4a' || targetExt === 'aac') args.push('-codec:a', 'aac', '-b:a', '256k');
+    else if (targetExt === 'opus') args.push('-codec:a', 'libopus', '-b:a', '192k');
+    else if (targetExt === 'ogg') args.push('-codec:a', 'libvorbis', '-q:a', '6');
+    else if (targetExt === 'flac') args.push('-codec:a', 'flac');
+    else if (targetExt === 'wav') args.push('-codec:a', 'pcm_s16le');
+  } else if (CONVERT_VIDEO.has(targetExt)) {
+    // Coba salin stream dulu (cepat, tanpa turun kualitas); bila kontainer
+    // menolak codec-nya, encode ulang H.264/AAC yang kompatibel luas.
+    try {
+      await runFfmpeg([...args, '-codec', 'copy', out]);
+      await fsp.rm(file, { force: true });
+      return out;
+    } catch { /* lanjut encode ulang di bawah */ }
+    args.push('-codec:v', 'libx264', '-preset', 'medium', '-crf', '18',
+      '-codec:a', 'aac', '-b:a', '192k');
+    if (targetExt === 'webm') {
+      args.splice(args.indexOf('-codec:v'), 6, '-codec:v', 'libvpx-vp9', '-b:v', '0', '-crf', '30',
+        '-codec:a', 'libopus', '-b:a', '160k');
+    }
+  }
+  args.push(out);
+  await runFfmpeg(args);
+  await fsp.rm(file, { force: true });
+  return out;
+}
 
 /* ---------- API ---------- */
 app.post('/api/login', rateLimit(10, 15 * 60 * 1000), (req, res) => {
@@ -164,28 +231,63 @@ app.post('/api/info', requireAuth, rateLimit(30, 60 * 1000), async (req, res) =>
     if (info.duration && info.duration > MAX_DURATION) {
       return res.status(400).json({ error: `Durasi melebihi batas ${Math.round(MAX_DURATION / 3600)} jam.` });
     }
-    const formats = (info.formats || [])
-      .filter((f) => f.format_id && (f.vcodec !== 'none' || f.acodec !== 'none'))
-      .map((f) => ({
-        formatId: String(f.format_id),
-        ext: f.ext || '',
-        height: f.height || null,
-        width: f.width || null,
-        fps: f.fps || null,
-        vcodec: f.vcodec || 'none',
-        acodec: f.acodec || 'none',
-        filesize: f.filesize || f.filesize_approx || null,
-        note: f.format_note || '',
-        kind: f.vcodec === 'none' ? 'audio' : (f.acodec === 'none' ? 'video-only' : 'video+audio'),
-      }))
-      .sort((a, b) => (b.height || 0) - (a.height || 0));
+    // Kumpulkan dari entri utama + entries (postingan foto/carousel).
+    const sources = [info, ...(Array.isArray(info.entries) ? info.entries.filter(Boolean) : [])];
+    const formats = [];
+    const seenFormat = new Set();
+    for (const src of sources) {
+      for (const f of src.formats || []) {
+        if (!f.format_id) continue;
+        const key = `${src.id || ''}:${f.format_id}`;
+        if (seenFormat.has(key)) continue;
+        seenFormat.add(key);
+        const group = classifyFormat(f);
+        formats.push({
+          formatId: String(f.format_id),
+          ext: String(f.ext || '').toLowerCase(),
+          height: f.height || null,
+          width: f.width || null,
+          fps: f.fps || null,
+          vcodec: f.vcodec || 'none',
+          acodec: f.acodec || 'none',
+          filesize: f.filesize || f.filesize_approx || null,
+          note: f.format_note || '',
+          group, // video | audio | photo
+          kind: group === 'photo' ? 'photo'
+            : group === 'audio' ? 'audio'
+            : (f.acodec === 'none' ? 'video-only' : 'video+audio'),
+        });
+      }
+    }
+    formats.sort((a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0))
+      || (b.filesize || 0) - (a.filesize || 0));
+    // Foto/thumbnail: semua ukuran yang disediakan sumber, terbesar dulu.
+    const photos = [];
+    const seenPhoto = new Set();
+    for (const src of sources) {
+      const thumbs = [...(src.thumbnails || [])];
+      if (src.thumbnail) thumbs.push({ url: src.thumbnail });
+      for (const t of thumbs) {
+        if (!t || !t.url || seenPhoto.has(t.url)) continue;
+        seenPhoto.add(t.url);
+        photos.push({
+          id: String(t.id || photos.length),
+          ext: extOfUrl(t.url) || 'jpg',
+          width: t.width || null,
+          height: t.height || null,
+          filesize: null,
+        });
+      }
+    }
+    photos.sort((a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)));
     res.json({
       title: info.title || '(tanpa judul)',
-      thumbnail: info.thumbnail || null,
+      thumbnail: info.thumbnail || (sources.find((s) => s.thumbnail) || {}).thumbnail || null,
       duration: info.duration || null,
       uploader: info.uploader || info.channel || null,
       extractor: info.extractor_key || info.extractor || null,
       formats,
+      photos,
     });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -200,35 +302,56 @@ function safeJobDir(id) {
 app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res) => {
   try {
     const url = await validateUrl(req.body && req.body.url);
-    const mode = String((req.body && req.body.mode) || 'best'); // best | audio | format
+    // mode: best | mp4 | webm | mkv | audio | photo | format
+    const mode = String((req.body && req.body.mode) || 'best');
     const formatId = String((req.body && req.body.formatId) || '');
     const kind = String((req.body && req.body.kind) || '');
-    let selector; let extra = [];
+    const convertTo = String((req.body && req.body.convertTo) || '').toLowerCase();
+    if (convertTo && !CONVERT_VIDEO.has(convertTo) && !CONVERT_AUDIO.has(convertTo)
+      && !CONVERT_IMAGE.has(convertTo)) throw new Error('Format konversi tidak didukung.');
+    let selector = null; let extra = []; let photoOnly = false;
     if (mode === 'audio') {
       selector = 'bestaudio/best';
       extra = ['--extract-audio', '--audio-format', 'mp3', '--audio-quality', '0'];
+    } else if (mode === 'photo') {
+      photoOnly = true; // thumbnail/foto terbesar dari sumber
     } else if (mode === 'format') {
       if (!/^[A-Za-z0-9._+\-]+$/.test(formatId)) throw new Error('Format tidak valid.');
-      selector = kind === 'video-only' ? `${formatId}+bestaudio/${formatId}` : formatId;
-      extra = ['--merge-output-format', 'mp4'];
-    } else {
+      if (kind === 'video-only') {
+        // Gabung dengan audio terbaik; MKV menampung semua codec apa adanya.
+        selector = `${formatId}+bestaudio/${formatId}`;
+        extra = ['--merge-output-format', 'mkv'];
+      } else {
+        selector = formatId; // format persis seperti dari sumber (video/audio/foto)
+      }
+    } else if (['mp4', 'webm', 'mkv'].includes(mode)) {
+      selector = mode === 'mp4'
+        ? 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo*+bestaudio/best'
+        : mode === 'webm'
+          ? 'bestvideo[ext=webm]+bestaudio[ext=webm]/bestvideo*+bestaudio/best'
+          : 'bestvideo*+bestaudio/best';
+      extra = ['--merge-output-format', mode, '--remux-video', mode];
+    } else { // best: kualitas tertinggi, kontainer MKV agar codec tidak diubah
       selector = 'bestvideo*+bestaudio/best';
-      extra = ['--merge-output-format', 'mp4'];
+      extra = ['--merge-output-format', 'mkv'];
     }
     const id = crypto.randomBytes(12).toString('hex');
     const dir = safeJobDir(id);
     await fsp.mkdir(dir, { recursive: true });
     const job = { id, status: 'running', progress: 0, file: null, filename: null, error: null, createdAt: Date.now() };
     jobs.set(id, job);
-    const args = [
-      '--no-playlist', '--no-warnings', '--newline', '--restrict-filenames',
-      '--max-filesize', MAX_FILESIZE,
-      '--match-filter', `duration < ${MAX_DURATION}`,
-      '-f', selector, ...extra,
-      '-o', path.join(dir, '%(title).80B [%(id)s].%(ext)s'),
-      '--print', 'after_move:filepath',
-      url,
-    ];
+    const outTemplate = path.join(dir, '%(title).80B [%(id)s].%(ext)s');
+    const args = photoOnly
+      ? ['--no-playlist', '--no-warnings', '--newline', '--restrict-filenames',
+        '--skip-download', '--write-thumbnail',
+        '-o', outTemplate, url]
+      : ['--no-playlist', '--no-warnings', '--newline', '--restrict-filenames',
+        '--max-filesize', MAX_FILESIZE,
+        '--match-filter', `duration < ${MAX_DURATION}`,
+        '-f', selector, ...extra,
+        '-o', outTemplate,
+        '--print', 'after_move:filepath',
+        url];
     runYtdlp(args, {
       timeoutMs: 60 * 60 * 1000,
       onLine: (line) => {
@@ -240,9 +363,18 @@ app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res
     }).then(async () => {
       if (!job.file || !fs.existsSync(job.file)) {
         const files = (await fsp.readdir(dir)).filter((f) => !f.endsWith('.part'));
-        if (files.length) job.file = path.join(dir, files[0]);
+        if (!files.length) throw new Error('File hasil tidak ditemukan.');
+        // Bila lebih dari satu file, ambil yang terbesar.
+        const sized = await Promise.all(files.map(async (f) => ({
+          f, size: (await fsp.stat(path.join(dir, f))).size,
+        })));
+        sized.sort((a, b) => b.size - a.size);
+        job.file = path.join(dir, sized[0].f);
       }
-      if (!job.file) throw new Error('File hasil tidak ditemukan.');
+      if (convertTo) {
+        job.progress = Math.max(job.progress, 95);
+        job.file = await convertFile(job.file, convertTo);
+      }
       job.filename = path.basename(job.file);
       job.progress = 100; job.status = 'done';
     }).catch((e) => { job.status = 'error'; job.error = e.message; });
