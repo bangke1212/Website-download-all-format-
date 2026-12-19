@@ -15,7 +15,13 @@ const path = require('path');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const PASSWORD_HASH = process.env.APP_PASSWORD_HASH || '';
-const SESSION_SECRET = process.env.SESSION_SECRET || '';
+// Bila SESSION_SECRET belum dipasang, pakai secret sementara per-instance
+// supaya aplikasi tidak crash (sesi login reset saat instance berganti).
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SECRET_IS_EPHEMERAL = !process.env.SESSION_SECRET;
+// Hash harus format scrypt:<saltHex>:<hashHex>; selain itu dianggap belum setup.
+const HASH_VALID = /^scrypt:[0-9a-fA-F]+:[0-9a-fA-F]+$/.test(PASSWORD_HASH);
+const CONFIGURED = HASH_VALID;
 const YTDLP = process.env.YTDLP_PATH || (fs.existsSync(path.join(__dirname,'bin','yt-dlp')) ? path.join(__dirname,'bin','yt-dlp') : 'yt-dlp');
 const IS_VERCEL = !!process.env.VERCEL;
 const DOWNLOAD_DIR = path.resolve(process.env.DOWNLOAD_DIR || (IS_VERCEL ? '/tmp/downloads' : path.join(__dirname, 'downloads')));
@@ -24,16 +30,56 @@ const MAX_DURATION = Number(process.env.MAX_DURATION_SECONDS || 4 * 3600);
 const MAX_FILESIZE = process.env.MAX_FILESIZE || (IS_VERCEL ? '200M' : '4G');
 const SESSION_TTL_MS = 12 * 3600 * 1000;
 
-if (!PASSWORD_HASH || !SESSION_SECRET) {
-  console.error('APP_PASSWORD_HASH dan SESSION_SECRET wajib diisi. Lihat README.md / .env.example');
-  process.exit(1);
+if (!CONFIGURED) {
+  // JANGAN crash: tampilkan halaman setup. Download tetap terkunci.
+  console.error('APP_PASSWORD_HASH belum diatur/valid; mode setup aktif.');
 }
-fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+try { fs.mkdirSync(DOWNLOAD_DIR, { recursive: true }); }
+catch (e) { console.error('Folder download tidak bisa dibuat:', e.message); }
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', process.env.TRUST_PROXY === '1');
+app.set('trust proxy', process.env.TRUST_PROXY === '1' || IS_VERCEL);
 app.use(express.json({ limit: '32kb' }));
+
+const SETUP_HTML = `<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup — Downloader All-Format</title>
+<link rel="stylesheet" href="style.css"></head>
+<body><main class="card">
+<h1>🎬 Downloader All-Format</h1>
+<p class="sub">Website sudah jalan, tinggal satu langkah setup.</p>
+<h2>Password belum dipasang</h2>
+<p>Environment variable <code>APP_PASSWORD_HASH</code> belum diatur (atau formatnya
+belum benar), jadi halaman download masih terkunci demi keamanan.</p>
+<ol>
+<li>Buka dashboard Vercel → project <b>website-download-all-format</b> →
+<b>Settings → Environment Variables</b>.</li>
+<li>Tambahkan <code>APP_PASSWORD_HASH</code> dengan nilai hash password
+(format <code>scrypt:…:…</code>) untuk <b>Production</b>.</li>
+<li>Tambahkan juga <code>SESSION_SECRET</code> dengan string acak panjang
+untuk <b>Production</b> (tanpa ini sesi login reset berkala).</li>
+<li><b>Deployments → Redeploy</b> deployment terakhir, lalu muat ulang halaman ini.</li>
+</ol>
+<p class="sub">Nilai hash dan secret yang sudah disiapkan tersimpan di VPS
+(<code>/root/video-downloader-vercel-credentials.txt</code>), ambil lewat Termius.
+Jangan kirim isinya lewat chat.</p>
+</main></body></html>`;
+
+app.use((req, res, next) => {
+  if (CONFIGURED) return next();
+  if (req.path.startsWith('/api/')) {
+    return res.status(503).json({
+      error: 'Setup belum selesai: APP_PASSWORD_HASH belum dipasang di Environment Variables Vercel. Pasang APP_PASSWORD_HASH dan SESSION_SECRET, lalu Redeploy.',
+      setup: true,
+    });
+  }
+  if (req.path === '/' || req.path === '/index.html') {
+    return res.status(200).type('html').send(SETUP_HTML);
+  }
+  return next();
+});
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
 
 /* ---------- password & session ---------- */
@@ -397,6 +443,22 @@ app.get('/api/jobs/:id/file', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'File tidak ditemukan.' });
   }
   res.download(file, job.filename);
+});
+
+app.get('/api/health', (req, res) => res.json({
+  ok: true, configured: CONFIGURED, ephemeralSecret: SECRET_IS_EPHEMERAL,
+}));
+
+/* ---------- error rapi, jangan sampai FUNCTION_INVOCATION_FAILED ---------- */
+app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan.' }));
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  console.error('Error:', err && err.message);
+  if (res.headersSent) return;
+  const status = err && err.type === 'entity.parse.failed' ? 400 : 500;
+  res.status(status).json({
+    error: status === 400 ? 'Body JSON tidak valid.' : 'Terjadi kesalahan di server. Coba lagi sebentar.',
+  });
 });
 
 /* ---------- hapus file lama otomatis ---------- */
