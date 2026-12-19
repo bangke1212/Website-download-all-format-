@@ -9,19 +9,12 @@
 <body>
 <main class="card">
   <h1>🎬 Downloader All-Format</h1>
-  <p class="sub">Video, audio &amp; foto semua format • kualitas tertinggi • khusus pemakaian pribadi</p>
+  <p class="sub">Video, audio &amp; foto semua format • kualitas tertinggi • langsung pakai, tanpa login</p>
+  <p class="sub">⚠️ Website ini terbuka untuk siapa saja yang punya link-nya, jadi jangan sebarkan link-nya.</p>
   <p class="sub">Catatan Vercel: cocok untuk file kecil/menengah (maks ±200 MB, proses ±1 menit). File besar pakai versi VPS.</p>
 
-  <section id="loginBox">
-    <label for="password">Password</label>
-    <div class="row">
-      <input id="password" type="password" autocomplete="current-password" placeholder="Masukkan password">
-      <button id="loginBtn">Masuk</button>
-    </div>
-    <p id="loginError" class="error"></p>
-  </section>
 
-  <section id="appBox" hidden>
+  <section id="appBox">
     <label for="url">Link video / foto</label>
     <div class="row">
       <input id="url" type="url" placeholder="Tempel link YouTube, TikTok, Instagram, Facebook, X, dll">
@@ -63,7 +56,6 @@
       <a id="fileLink" class="big btn" hidden>⬇ Simpan file hasil</a>
     </div>
     <p id="error" class="error"></p>
-    <button id="logoutBtn" class="ghost">Keluar</button>
   </section>
 </main>
 <script src="app.js"></script>

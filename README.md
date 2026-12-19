@@ -1,7 +1,7 @@
 # Downloader All-Format — Video, Audio, Foto
 
-Website pengunduh **video, audio, dan foto semua format** untuk pemakaian
-pribadi, terkunci password. Tempel link, ambil info (judul, thumbnail,
+Website pengunduh **video, audio, dan foto semua format** langsung bisa dipakai
+tanpa login. Tempel link, ambil info (judul, thumbnail,
 durasi, daftar format), pilih formatnya, lalu download dengan progress bar.
 Backend memakai [yt-dlp](https://github.com/yt-dlp/yt-dlp) + ffmpeg, jadi
 mendukung semua situs yang didukung yt-dlp: YouTube, TikTok, Instagram,
@@ -31,18 +31,17 @@ File hasil download dihapus otomatis setelah 6 jam (bisa diubah).
 
 ## Keamanan
 
-- Login password tunggal; yang disimpan hanya hash scrypt di `.env`.
-- Session cookie `HttpOnly` + `SameSite=Lax`, ditandatangani HMAC.
-- Rate limit login dan API.
+- Tanpa login: siapa saja yang punya link bisa memakai website ini, jadi jangan sebarkan link-nya.
+- Rate limit API.
 - Validasi URL anti-SSRF: hanya http/https, alamat privat/localhost/metadata
   cloud diblokir.
 - yt-dlp dijalankan dengan argumen array (tanpa shell), input user tidak
   pernah dieksekusi sebagai perintah.
 - Batas durasi dan ukuran file (lihat `.env.example`).
 
-Jangan buka website ini untuk publik. Pakai password yang kuat, dan bila
-memakai domain, pasang HTTPS (mis. reverse proxy Caddy/Nginx + Let's Encrypt)
-lalu set `TRUST_PROXY=1` di `.env`.
+Website ini terbuka untuk siapa saja yang punya link-nya, jadi jangan
+sebarkan link-nya. Bila memakai domain sendiri, pasang HTTPS
+(mis. reverse proxy Caddy/Nginx + Let's Encrypt) lalu set `TRUST_PROXY=1` di `.env`.
 
 ## Deploy di VPS (Docker, cara termudah)
 
@@ -54,16 +53,6 @@ cd video-downloader-all-format
 cp .env.example .env
 ```
 
-Buat hash password dan secret, lalu isi ke `.env`:
-
-```bash
-node scripts/hash-password.js "password-pilihanmu"
-# atau tanpa Node di host:
-docker run --rm node:22-bookworm-slim node -e "const c=require('crypto');const s=c.randomBytes(16);console.log('scrypt:'+s.toString('hex')+':'+c.scryptSync(process.argv[1],s,64).toString('hex'))" "password-pilihanmu"
-openssl rand -hex 32   # untuk SESSION_SECRET
-nano .env
-```
-
 Jalankan:
 
 ```bash
@@ -71,7 +60,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-Buka di browser: `http://IP-VPS-KAMU:3000` lalu login dengan password tadi.
+Buka di browser: `http://IP-VPS-KAMU:3000`, langsung bisa dipakai.
 Pastikan port 3000 diizinkan firewall VPS bila ingin diakses dari luar;
 lebih aman lagi hanya lewat SSH tunnel:
 `ssh -L 3000:127.0.0.1:3000 user@IP-VPS-KAMU` lalu buka `http://localhost:3000`.
@@ -91,8 +80,6 @@ Prasyarat: Node.js 20+, `yt-dlp` dan `ffmpeg` ada di PATH.
 
 ```bash
 npm install
-cp .env.example .env   # isi APP_PASSWORD_HASH dan SESSION_SECRET
-set -a; source .env; set +a
 npm start
 ```
 
@@ -102,8 +89,6 @@ Buka `http://localhost:3000`.
 
 | Variabel | Default | Keterangan |
 | --- | --- | --- |
-| `APP_PASSWORD_HASH` | wajib | Hash scrypt dari `scripts/hash-password.js` |
-| `SESSION_SECRET` | wajib | String acak panjang untuk tanda tangan session |
 | `PORT` | `3000` | Port server |
 | `FILE_TTL_HOURS` | `6` | Umur file hasil sebelum dihapus otomatis |
 | `MAX_DURATION_SECONDS` | `14400` | Batas durasi video (detik) |
@@ -114,7 +99,6 @@ Buka `http://localhost:3000`.
 
 - `server.js` — backend Express + API + job download + cleanup otomatis
 - `public/` — frontend terang (HTML/CSS/JS, tanpa framework)
-- `scripts/hash-password.js` — membuat hash password
 - `Dockerfile`, `docker-compose.yml` — deploy di VPS
 
 
@@ -123,7 +107,7 @@ Buka `http://localhost:3000`.
 Repo ini siap deploy ke Vercel: frontend statis di `public/`, API serverless
 di `api/index.js` (Express yang sama), yt-dlp diunduh saat build
 (`scripts/fetch-ytdlp.js`), ffmpeg dari paket `ffmpeg-static`.
-Environment variable wajib di Vercel: `APP_PASSWORD_HASH` dan `SESSION_SECRET`.
+Tidak ada environment variable wajib di Vercel; buka link-nya langsung bisa dipakai. Siapa saja yang punya link bisa memakainya, jadi jangan sebarkan link-nya.
 
 Batas jujur Vercel (serverless): satu proses download maksimal sekitar
 1 menit dan file maksimal ±200 MB, disk hanya sementara di `/tmp`.

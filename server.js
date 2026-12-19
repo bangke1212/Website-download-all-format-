@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Video Downloader All-Format — pemakaian pribadi, terkunci password.
+ * Video Downloader All-Format — langsung terbuka tanpa login.
  * Backend: Express + yt-dlp + ffmpeg (spawn dengan argumen array, tanpa shell).
  */
 const express = require('express');
@@ -14,26 +14,13 @@ const path = require('path');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
-const PASSWORD_HASH = process.env.APP_PASSWORD_HASH || '';
-// Bila SESSION_SECRET belum dipasang, pakai secret sementara per-instance
-// supaya aplikasi tidak crash (sesi login reset saat instance berganti).
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const SECRET_IS_EPHEMERAL = !process.env.SESSION_SECRET;
-// Hash harus format scrypt:<saltHex>:<hashHex>; selain itu dianggap belum setup.
-const HASH_VALID = /^scrypt:[0-9a-fA-F]+:[0-9a-fA-F]+$/.test(PASSWORD_HASH);
-const CONFIGURED = HASH_VALID;
 const YTDLP = process.env.YTDLP_PATH || (fs.existsSync(path.join(__dirname,'bin','yt-dlp')) ? path.join(__dirname,'bin','yt-dlp') : 'yt-dlp');
 const IS_VERCEL = !!process.env.VERCEL;
 const DOWNLOAD_DIR = path.resolve(process.env.DOWNLOAD_DIR || (IS_VERCEL ? '/tmp/downloads' : path.join(__dirname, 'downloads')));
 const FILE_TTL_MS = Number(process.env.FILE_TTL_HOURS || 6) * 3600 * 1000;
 const MAX_DURATION = Number(process.env.MAX_DURATION_SECONDS || 4 * 3600);
 const MAX_FILESIZE = process.env.MAX_FILESIZE || (IS_VERCEL ? '200M' : '4G');
-const SESSION_TTL_MS = 12 * 3600 * 1000;
 
-if (!CONFIGURED) {
-  // JANGAN crash: tampilkan halaman setup. Download tetap terkunci.
-  console.error('APP_PASSWORD_HASH belum diatur/valid; mode setup aktif.');
-}
 try { fs.mkdirSync(DOWNLOAD_DIR, { recursive: true }); }
 catch (e) { console.error('Folder download tidak bisa dibuat:', e.message); }
 
@@ -42,84 +29,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY === '1' || IS_VERCEL);
 app.use(express.json({ limit: '32kb' }));
 
-const SETUP_HTML = `<!doctype html>
-<html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Setup — Downloader All-Format</title>
-<link rel="stylesheet" href="style.css"></head>
-<body><main class="card">
-<h1>🎬 Downloader All-Format</h1>
-<p class="sub">Website sudah jalan, tinggal satu langkah setup.</p>
-<h2>Password belum dipasang</h2>
-<p>Environment variable <code>APP_PASSWORD_HASH</code> belum diatur (atau formatnya
-belum benar), jadi halaman download masih terkunci demi keamanan.</p>
-<ol>
-<li>Buka dashboard Vercel → project <b>website-download-all-format</b> →
-<b>Settings → Environment Variables</b>.</li>
-<li>Tambahkan <code>APP_PASSWORD_HASH</code> dengan nilai hash password
-(format <code>scrypt:…:…</code>) untuk <b>Production</b>.</li>
-<li>Tambahkan juga <code>SESSION_SECRET</code> dengan string acak panjang
-untuk <b>Production</b> (tanpa ini sesi login reset berkala).</li>
-<li><b>Deployments → Redeploy</b> deployment terakhir, lalu muat ulang halaman ini.</li>
-</ol>
-<p class="sub">Nilai hash dan secret yang sudah disiapkan tersimpan di VPS
-(<code>/root/video-downloader-vercel-credentials.txt</code>), ambil lewat Termius.
-Jangan kirim isinya lewat chat.</p>
-</main></body></html>`;
-
-app.use((req, res, next) => {
-  if (CONFIGURED) return next();
-  if (req.path.startsWith('/api/')) {
-    return res.status(503).json({
-      error: 'Setup belum selesai: APP_PASSWORD_HASH belum dipasang di Environment Variables Vercel. Pasang APP_PASSWORD_HASH dan SESSION_SECRET, lalu Redeploy.',
-      setup: true,
-    });
-  }
-  if (req.path === '/' || req.path === '/index.html') {
-    return res.status(200).type('html').send(SETUP_HTML);
-  }
-  return next();
-});
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
-
-/* ---------- password & session ---------- */
-function verifyPassword(password) {
-  // Format: scrypt:<saltHex>:<hashHex>  (dibuat oleh scripts/hash-password.js)
-  const parts = PASSWORD_HASH.split(':');
-  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
-  try {
-    const salt = Buffer.from(parts[1], 'hex');
-    const expected = Buffer.from(parts[2], 'hex');
-    const actual = crypto.scryptSync(String(password), salt, expected.length);
-    return crypto.timingSafeEqual(actual, expected);
-  } catch { return false; }
-}
-function makeSession() {
-  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + SESSION_TTL_MS })).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
-}
-function validSession(token) {
-  if (!token || !token.includes('.')) return false;
-  const [payload, sig] = token.split('.');
-  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
-  const a = Buffer.from(sig); const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  try { return JSON.parse(Buffer.from(payload, 'base64url').toString()).exp > Date.now(); }
-  catch { return false; }
-}
-function parseCookies(req) {
-  const out = {};
-  for (const part of String(req.headers.cookie || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return out;
-}
-function requireAuth(req, res, next) {
-  if (!validSession(parseCookies(req).session)) return res.status(401).json({ error: 'Belum login.' });
-  next();
-}
 
 /* ---------- rate limit sederhana per IP ---------- */
 const buckets = new Map();
@@ -256,22 +166,7 @@ async function convertFile(file, targetExt) {
 }
 
 /* ---------- API ---------- */
-app.post('/api/login', rateLimit(10, 15 * 60 * 1000), (req, res) => {
-  if (!verifyPassword(req.body && req.body.password)) {
-    return res.status(401).json({ error: 'Password salah.' });
-  }
-  const secure = req.secure ? '; Secure' : '';
-  res.setHeader('Set-Cookie',
-    `session=${encodeURIComponent(makeSession())}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure}`);
-  res.json({ ok: true });
-});
-app.post('/api/logout', (req, res) => {
-  res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
-  res.json({ ok: true });
-});
-app.get('/api/me', requireAuth, (req, res) => res.json({ ok: true }));
-
-app.post('/api/info', requireAuth, rateLimit(30, 60 * 1000), async (req, res) => {
+app.post('/api/info', rateLimit(30, 60 * 1000), async (req, res) => {
   try {
     const url = await validateUrl(req.body && req.body.url);
     const out = await runYtdlp([...BASE_ARGS, '--dump-single-json', '--skip-download', url]);
@@ -347,7 +242,7 @@ function safeJobDir(id) {
   if (!dir.startsWith(DOWNLOAD_DIR + path.sep)) throw new Error('Path tidak valid.');
   return dir;
 }
-app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res) => {
+app.post('/api/download', rateLimit(20, 60 * 1000), async (req, res) => {
   try {
     const url = await validateUrl(req.body && req.body.url);
     // mode: best | mp4 | webm | mkv | audio | photo | format
@@ -430,12 +325,12 @@ app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res
     res.json({ jobId: id, status: job.status, error: job.error });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.get('/api/jobs/:id', requireAuth, (req, res) => {
+app.get('/api/jobs/:id', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job tidak ditemukan.' });
   res.json({ status: job.status, progress: job.progress, filename: job.filename, error: job.error });
 });
-app.get('/api/jobs/:id/file', requireAuth, (req, res) => {
+app.get('/api/jobs/:id/file', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job || job.status !== 'done' || !job.file) return res.status(404).json({ error: 'File belum siap.' });
   const file = path.resolve(job.file);
@@ -445,9 +340,7 @@ app.get('/api/jobs/:id/file', requireAuth, (req, res) => {
   res.download(file, job.filename);
 });
 
-app.get('/api/health', (req, res) => res.json({
-  ok: true, configured: CONFIGURED, ephemeralSecret: SECRET_IS_EPHEMERAL,
-}));
+app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 /* ---------- error rapi, jangan sampai FUNCTION_INVOCATION_FAILED ---------- */
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan.' }));

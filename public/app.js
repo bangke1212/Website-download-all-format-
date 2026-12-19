@@ -20,18 +20,6 @@ function fmtSize(b) {
   if (!b) return '';
   return ` • ${(b / 1048576).toFixed(1)} MB`;
 }
-function showApp() { $('loginBox').hidden = true; $('appBox').hidden = false; }
-
-$('loginBtn').onclick = async () => {
-  $('loginError').textContent = '';
-  try {
-    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('password').value }) });
-    showApp();
-  } catch (e) { $('loginError').textContent = e.message; }
-};
-$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
-$('logoutBtn').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
-
 $('infoBtn').onclick = async () => {
   $('error').textContent = ''; $('infoBox').hidden = true; $('progressBox').hidden = true;
   $('infoBtn').disabled = true; $('infoBtn').textContent = 'Mengambil…';
@@ -123,4 +111,3 @@ $('downloadBtn').onclick = async () => {
   }
 };
 
-api('/api/me').then(showApp).catch(() => {});
