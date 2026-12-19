@@ -1,0 +1,15 @@
+services:
+  downloader:
+    build: .
+    container_name: video-downloader
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DOWNLOAD_DIR: /app/downloads
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./downloads:/app/downloads

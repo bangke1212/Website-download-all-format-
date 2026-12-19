@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2"},"description":"Website pengunduh video all-format untuk pemakaian pribadi, berbasis yt-dlp + ffmpeg","engines":{"node":">=20"},"main":"server.js","name":"video-downloader-all-format","private":true,"scripts":{"hash-password":"node scripts/hash-password.js","start":"node server.js"},"type":"commonjs","version":"1.0.0"}

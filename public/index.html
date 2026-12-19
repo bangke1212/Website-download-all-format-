@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Downloader All-Format</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="card">
+  <h1>🎬 Video Downloader</h1>
+  <p class="sub">All-format • kualitas tertinggi • khusus pemakaian pribadi</p>
+
+  <section id="loginBox">
+    <label for="password">Password</label>
+    <div class="row">
+      <input id="password" type="password" autocomplete="current-password" placeholder="Masukkan password">
+      <button id="loginBtn">Masuk</button>
+    </div>
+    <p id="loginError" class="error"></p>
+  </section>
+
+  <section id="appBox" hidden>
+    <label for="url">Link video</label>
+    <div class="row">
+      <input id="url" type="url" placeholder="Tempel link YouTube, TikTok, Instagram, Facebook, X, dll">
+      <button id="infoBtn">Ambil Info</button>
+    </div>
+
+    <div id="infoBox" hidden>
+      <img id="thumb" alt="Thumbnail" hidden>
+      <h2 id="title"></h2>
+      <p id="meta" class="sub"></p>
+      <label for="format">Kualitas / format</label>
+      <select id="format"></select>
+      <button id="downloadBtn" class="big">⬇ Download</button>
+    </div>
+
+    <div id="progressBox" hidden>
+      <div class="bar"><div id="barFill"></div></div>
+      <p id="progressText" class="sub">Menyiapkan…</p>
+      <a id="fileLink" class="big btn" hidden>⬇ Simpan file hasil</a>
+    </div>
+    <p id="error" class="error"></p>
+    <button id="logoutBtn" class="ghost">Keluar</button>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
