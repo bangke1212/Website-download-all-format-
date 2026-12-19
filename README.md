@@ -116,3 +116,16 @@ Buka `http://localhost:3000`.
 - `public/` — frontend terang (HTML/CSS/JS, tanpa framework)
 - `scripts/hash-password.js` — membuat hash password
 - `Dockerfile`, `docker-compose.yml` — deploy di VPS
+
+
+## Deploy di Vercel
+
+Repo ini siap deploy ke Vercel: frontend statis di `public/`, API serverless
+di `api/index.js` (Express yang sama), yt-dlp diunduh saat build
+(`scripts/fetch-ytdlp.js`), ffmpeg dari paket `ffmpeg-static`.
+Environment variable wajib di Vercel: `APP_PASSWORD_HASH` dan `SESSION_SECRET`.
+
+Batas jujur Vercel (serverless): satu proses download maksimal sekitar
+1 menit dan file maksimal ±200 MB, disk hanya sementara di `/tmp`.
+File kecil/menengah bisa; file besar (mis. film/race panjang) pakai versi
+VPS yang tetap jalan sebagai cadangan.

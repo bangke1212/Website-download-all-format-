@@ -5,3 +5,4 @@ downloads/*
 *.part
 *.ytdl
 .DS_Store
+bin/

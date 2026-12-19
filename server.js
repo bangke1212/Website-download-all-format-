@@ -16,11 +16,12 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const PASSWORD_HASH = process.env.APP_PASSWORD_HASH || '';
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
-const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
-const DOWNLOAD_DIR = path.resolve(process.env.DOWNLOAD_DIR || path.join(__dirname, 'downloads'));
+const YTDLP = process.env.YTDLP_PATH || (fs.existsSync(path.join(__dirname,'bin','yt-dlp')) ? path.join(__dirname,'bin','yt-dlp') : 'yt-dlp');
+const IS_VERCEL = !!process.env.VERCEL;
+const DOWNLOAD_DIR = path.resolve(process.env.DOWNLOAD_DIR || (IS_VERCEL ? '/tmp/downloads' : path.join(__dirname, 'downloads')));
 const FILE_TTL_MS = Number(process.env.FILE_TTL_HOURS || 6) * 3600 * 1000;
 const MAX_DURATION = Number(process.env.MAX_DURATION_SECONDS || 4 * 3600);
-const MAX_FILESIZE = process.env.MAX_FILESIZE || '4G';
+const MAX_FILESIZE = process.env.MAX_FILESIZE || (IS_VERCEL ? '200M' : '4G');
 const SESSION_TTL_MS = 12 * 3600 * 1000;
 
 if (!PASSWORD_HASH || !SESSION_SECRET) {
@@ -139,7 +140,8 @@ function runYtdlp(args, { timeoutMs = 120000, onLine } = {}) {
   });
 }
 const BASE_ARGS = ['--no-playlist', '--no-warnings', '--no-progress', '--restrict-filenames'];
-const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+let FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+try { if (!process.env.FFMPEG_PATH) FFMPEG = require('ffmpeg-static') || FFMPEG; } catch {}
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'svg']);
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'opus', 'ogg', 'oga', 'wav', 'flac', 'aac', 'wma', 'aiff', 'alac']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mkv', 'mov', 'avi', 'flv', '3gp', 'ts', 'm4v', 'wmv', 'mpg', 'mpeg', 'ogv']);
@@ -352,8 +354,8 @@ app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res
         '-o', outTemplate,
         '--print', 'after_move:filepath',
         url];
-    runYtdlp(args, {
-      timeoutMs: 60 * 60 * 1000,
+    const jobPromise = runYtdlp(args, {
+      timeoutMs: IS_VERCEL ? 55000 : 60 * 60 * 1000,
       onLine: (line) => {
         const m = line.match(/\[download\]\s+([\d.]+)%/);
         if (m) job.progress = Math.min(100, Number(m[1]));
@@ -378,7 +380,8 @@ app.post('/api/download', requireAuth, rateLimit(20, 60 * 1000), async (req, res
       job.filename = path.basename(job.file);
       job.progress = 100; job.status = 'done';
     }).catch((e) => { job.status = 'error'; job.error = e.message; });
-    res.json({ jobId: id });
+    if (IS_VERCEL) await jobPromise; // serverless: selesaikan dalam satu request
+    res.json({ jobId: id, status: job.status, error: job.error });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.get('/api/jobs/:id', requireAuth, (req, res) => {
@@ -413,4 +416,5 @@ async function cleanup() {
 setInterval(cleanup, 30 * 60 * 1000).unref();
 cleanup();
 
-app.listen(PORT, HOST, () => console.log(`Video downloader jalan di http://${HOST}:${PORT}`));
+if (!IS_VERCEL) app.listen(PORT, HOST, () => console.log(`Video downloader jalan di http://${HOST}:${PORT}`));
+module.exports = app;
